@@ -52,7 +52,7 @@
         html[data-theme="dark"] {
             --line: rgba(255,255,255,0.1);
             --text: #e6e6e6;
-            --muted: #8c8c8c;
+            --muted: #a3a3a3;
             --accent: #e6e6e6;
             --accent-hover: #fff;
             --accent-fg: #161616;
@@ -210,6 +210,17 @@
         .confirm-msg strong { color: var(--danger); }
         #theme-select { appearance: none; -webkit-appearance: none; padding-right: 20px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat; }
         #theme-select option { background: var(--surface); color: var(--text); }
+        /* WebUI 优化（仅视觉层）：触控尺寸、状态色条、汇总条、搜索行 */
+        .nav-item { min-height: 48px; padding: 16px 14px; font-size: 13px; }
+        .btn-md { min-height: 36px; padding: 8px 12px; font-size: 12.5px; }
+        .container { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+        .item { border-left: 3px solid transparent; }
+        .item.is-running { border-left-color: var(--on); }
+        .item.is-stopped { border-left-color: var(--off); }
+        .status-pill { flex-shrink: 0; }
+        .summary-bar { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 12px; color: var(--muted); margin-bottom: 16px; letter-spacing: 0.5px; }
+        .search-row { margin-bottom: 16px; }
+        .btn:focus-visible, .form-input:focus-visible, select:focus-visible { outline: 2px solid var(--info-line); outline-offset: 1px; }
     </style>
     <script>
         // 主题首屏前定参：与下方 applyTheme 同一 key，避免刷新瞬间闪白/闪黑
@@ -248,6 +259,8 @@
 
     <div class="container">
         <div class="page active" id="page-status">
+            <div class="summary-bar" id="status-summary" style="display:none;"></div>
+            <div class="search-row"><input type="search" class="form-input" id="status-search" oninput="setStatusSearch(this.value)" data-i18n-attr="placeholder:search.ph" placeholder="按名字搜索服务"></div>
             <div class="section">
                 <div class="section-hd">
                     <span class="section-title" data-i18n="sec.termux">Termux 服务</span>
@@ -961,7 +974,7 @@
                 'sec.termux': 'Termux 服务', 'sec.binary': '二进制服务', 'sec.basic': '基本设置',
                 'sec.bootcmd': '开机命令 & 测试命令', 'sec.startstop': '启停功能',
                 'sec.update': '二进制更新',
-                'filter.all': '全显示', 'filter.running': '已运行', 'filter.stopped': '已停止',
+                'filter.all': '全显示', 'filter.running': '已运行', 'filter.stopped': '已停止', 'search.ph': '按名字搜索服务',
                 'filter.autoStart': '自启动', 'filter.autoStop': '非自启动',
                 'btn.refresh': '刷新', 'btn.usage': '占用', 'btn.sort': '排序', 'btn.sortOk': '确认', 'btn.add': '添加',
                 'btn.edit': '编辑', 'btn.delete': '删除', 'btn.save': '保存', 'btn.cancel': '取消',
@@ -1117,7 +1130,7 @@
                 'sec.termux': 'Termux Services', 'sec.binary': 'Binary Services', 'sec.basic': 'General',
                 'sec.bootcmd': 'Boot & Test Commands', 'sec.startstop': 'Start / Stop Rules',
                 'sec.update': 'Binary Updates',
-                'filter.all': 'All', 'filter.running': 'Running', 'filter.stopped': 'Stopped',
+                'filter.all': 'All', 'filter.running': 'Running', 'filter.stopped': 'Stopped', 'search.ph': 'Search services by name',
                 'filter.autoStart': 'Auto-start', 'filter.autoStop': 'No auto-start',
                 'btn.refresh': 'Refresh', 'btn.usage': 'Usage', 'btn.sort': 'Sort', 'btn.sortOk': 'Done', 'btn.add': 'Add',
                 'btn.edit': 'Edit', 'btn.delete': 'Delete', 'btn.save': 'Save', 'btn.cancel': 'Cancel',
@@ -2320,18 +2333,38 @@
             if (isStatusLoaded) renderStatusFromCache();
         }
 
+        let statusSearch = '';
+        function setStatusSearch(v) {
+            statusSearch = String(v || '').trim().toLowerCase();
+            if (isStatusLoaded) renderStatusFromCache();
+        }
+
+        // 汇总条：总数/运行/停止，算自未过滤的 statusData；列表每次渲染后刷新
+        function renderStatusSummary() {
+            const bar = document.getElementById('status-summary');
+            if (!bar) return;
+            const tx = statusData.termux_services || [], bx = statusData.binary_services || [];
+            const total = tx.length + bx.length;
+            const run = tx.concat(bx).filter(s => s && s.status === 'running').length;
+            bar.textContent = t('usage.stat', { total: total, termux: tx.length, binary: bx.length, run: run, stop: total - run });
+            bar.style.display = '';
+        }
+
         function renderStatusList(id, services, isTermux) {
+            renderStatusSummary();
             const el = document.getElementById(id);
             const hasAny = !!(services && services.length);
-            const list = hasAny ? services.filter(s => statusFilter === 'all'
+            const list = hasAny ? services.filter(s => (!statusSearch || String(s.name || '').toLowerCase().includes(statusSearch))
+                && (statusFilter === 'all'
                 || (statusFilter === 'running' && s.status === 'running')
                 || (statusFilter === 'stopped' && s.status !== 'running')
                 || (statusFilter === 'auto-start' && s.auto === 'start')
-                || (statusFilter === 'auto-stop' && s.auto === 'stop')) : [];
+                || (statusFilter === 'auto-stop' && s.auto === 'stop'))) : [];
             if (!list.length) { el.innerHTML = `<div class="empty">${hasAny ? t('empty.noMatch') : t('empty.none')}</div>`; return; }
             el.innerHTML = list.map((s, i) => {
                 const running = s.status === 'running';
                 const port = parseValidPort(s.port);
+                const pill = `<span class="tag status-pill ${running ? 'tag-on' : 'tag-off'}">${t(running ? 'filter.running' : 'filter.stopped')}</span>`;
                 // 打开按钮：运行中且端口合法即显示；直连跳本机链接，管理器走 am 跳转。
                 const openBtn = (running && port !== null)
                     ? (httpMode
@@ -2339,9 +2372,9 @@
                         : `<button class="btn btn-md btn-open" onclick="openSvcPort('${s.port}')">${t('btn.open')}</button>`)
                     : '';
                 return `
-                <div class="item" onclick="toggleExpand('${id}', ${i}, event)">
+                <div class="item ${running ? 'is-running' : 'is-stopped'}" onclick="toggleExpand('${id}', ${i}, event)">
                     <span class="dot ${running ? 'dot-on' : 'dot-off'}"></span>
-                    ${svcItemInfo(s, isTermux, false)}
+                    ${svcItemInfo(s, isTermux, false)}${pill}
                     <div class="actions" onclick="event.stopPropagation()">
                         ${running
                             ? openBtn + `<button class="btn btn-md btn-restart" onclick="restartSvc('${s.name}')">${t('btn.restart')}</button><button class="btn btn-md btn-danger" onclick="stopSvc('${s.name}')">${t('btn.stop')}</button><button class="btn btn-md" onclick="showLog('${s.name}')">${t('btn.log')}</button>`
